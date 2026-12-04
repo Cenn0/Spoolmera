@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject high-confidence credentials and private contact emails in tracked text.
+"""Reject high-confidence credentials and private contact emails in tracked paths/text.
 
 This does NOT inspect Git commit authors or rewrite history. Values are deliberately
 never printed, including in CI failure messages.
@@ -59,6 +59,11 @@ def main() -> int:
         if not entry:
             continue
         relative = Path(entry.decode("utf-8", "surrogateescape"))
+        # File names are public Git data too; never echo a matching path.
+        if unapproved_email_lines(str(relative)):
+            email_found = True
+        if suspected_secret_lines(str(relative)):
+            secret_found = True
         path = ROOT / relative
         try:
             if path.is_symlink():
@@ -66,11 +71,19 @@ def main() -> int:
                 # Inspect that recorded text without following external paths.
                 text = str(path.readlink())
             elif path.is_file():
-                text = path.read_text(encoding="utf-8")
+                raw = path.read_bytes()
+                try:
+                    text = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    # Invalid UTF-8 must not hide an ASCII credential marker.
+                    # Avoid email heuristics on arbitrary binary asset contents.
+                    if suspected_secret_lines(raw.decode("utf-8", errors="surrogateescape")):
+                        secret_found = True
+                    continue
             else:
                 continue
-        except (UnicodeDecodeError, OSError):
-            continue  # Checked-in binary assets and broken paths are not text.
+        except OSError:
+            continue  # Unreadable paths are outside this worktree check.
         checked += 1
         if unapproved_email_lines(text):
             email_found = True

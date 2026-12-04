@@ -133,3 +133,48 @@ def test_container_ci_and_tagged_release_ship_notices():
     assert "Verify generated SBOM without uploading" in ci
     assert "actions/upload-artifact" not in ci
     assert "actions/upload-artifact" not in release
+
+
+def test_public_guard_scans_tracked_file_names(tmp_path, monkeypatch, capsys):
+    import scripts.check_public_content as scanner
+
+    marker = "gh" + "p_" + "Z" * 36
+    contact = "person" + "@" + "private-domain.test"
+    names = [marker + ".txt", contact + ".txt"]
+    for name in names:
+        (tmp_path / name).write_text("ordinary content", encoding="utf-8")
+    monkeypatch.setattr(scanner, "ROOT", tmp_path)
+    monkeypatch.setattr(scanner.subprocess, "check_output",
+                        lambda *args, **kwargs: b"\0".join(name.encode() for name in names) + b"\0")
+
+    assert scanner.main() == 1
+    output = capsys.readouterr().out
+    assert "credential" in output and "contact" in output
+    assert marker not in output and contact not in output
+
+
+def test_public_guard_finds_ascii_credential_in_invalid_utf8(tmp_path, monkeypatch, capsys):
+    import scripts.check_public_content as scanner
+
+    marker = "gh" + "p_" + "Z" * 36
+    (tmp_path / "mixed.dat").write_bytes(b"\xff\n" + marker.encode("ascii") + b"\n")
+    monkeypatch.setattr(scanner, "ROOT", tmp_path)
+    monkeypatch.setattr(scanner.subprocess, "check_output",
+                        lambda *args, **kwargs: b"mixed.dat\0")
+
+    assert scanner.main() == 1
+    output = capsys.readouterr().out
+    assert "credential" in output
+    assert marker not in output and "mixed.dat" not in output
+
+
+def test_public_guard_allows_binary_without_credential(tmp_path, monkeypatch, capsys):
+    import scripts.check_public_content as scanner
+
+    (tmp_path / "asset.dat").write_bytes(b"\xff\x00\x01ordinary asset")
+    monkeypatch.setattr(scanner, "ROOT", tmp_path)
+    monkeypatch.setattr(scanner.subprocess, "check_output",
+                        lambda *args, **kwargs: b"asset.dat\0")
+
+    assert scanner.main() == 0
+    assert "asset.dat" not in capsys.readouterr().out
