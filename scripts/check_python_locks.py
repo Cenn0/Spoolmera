@@ -65,7 +65,7 @@ def check_locks(root: Path) -> list[str]:
         try:
             direct = read_pins(source, require_hashes=False)
             pinned = read_pins(compiled, require_hashes=True)
-        except OSError:
+        except (OSError, UnicodeError):
             problems.append(f"{stem}: cannot read requirements files")
             continue
         except ValueError as exc:

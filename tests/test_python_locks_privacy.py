@@ -71,3 +71,14 @@ def test_package_name_is_withheld_from_cross_lock_errors(tmp_path: Path) -> None
     assert any("pinned dependency differs" in problem for problem in errors)
     assert any("runtime dependency pin mismatch" in problem for problem in errors)
     assert synthetic not in "\n".join(errors)
+
+
+@pytest.mark.parametrize("suffix", ["in", "txt"])
+def test_invalid_utf8_is_reported_without_decoder_details(tmp_path: Path, suffix: str) -> None:
+    for stem in ("requirements", "requirements-dev", "requirements-e2e"):
+        (tmp_path / f"{stem}.in").write_text("fastapi==1.2\n", encoding="utf-8")
+        (tmp_path / f"{stem}.txt").write_text(
+            "fastapi==1.2 --hash=sha256:" + "a" * 64 + "\n", encoding="utf-8"
+        )
+    (tmp_path / f"requirements.{suffix}").write_bytes(b"fastapi==1.2\n\xff\n")
+    assert check_locks(tmp_path) == ["requirements: cannot read requirements files"]
