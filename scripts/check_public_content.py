@@ -2,7 +2,8 @@
 """Reject high-confidence credentials and private contact emails in tracked paths/text.
 
 This does NOT inspect Git commit authors or rewrite history. Values are deliberately
-never printed, including in CI failure messages.
+never printed, including in CI failure messages. A missing, unreadable or
+unsupported tracked worktree entry fails the check rather than being skipped.
 """
 from __future__ import annotations
 
@@ -51,10 +52,17 @@ def suspected_secret_lines(text: str) -> list[int]:
 
 
 def main() -> int:
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).split(b"\0")
+    try:
+        tracked = subprocess.check_output(
+            ["git", "ls-files", "-z"], cwd=ROOT, stderr=subprocess.DEVNULL,
+        ).split(b"\0")
+    except (OSError, subprocess.CalledProcessError):
+        print("ERROR: public source content check incomplete; cannot enumerate tracked paths.")
+        return 1
     email_found = False
     secret_found = False
     checked = 0
+    incomplete = False
     for entry in tracked:
         if not entry:
             continue
@@ -81,9 +89,11 @@ def main() -> int:
                         secret_found = True
                     continue
             else:
+                incomplete = True
                 continue
         except OSError:
-            continue  # Unreadable paths are outside this worktree check.
+            incomplete = True
+            continue
         checked += 1
         if unapproved_email_lines(text):
             email_found = True
@@ -93,7 +103,9 @@ def main() -> int:
         print("ERROR: tracked source contains an unapproved contact email.")
     if secret_found:
         print("ERROR: tracked source contains a possible credential or private-key marker.")
-    if email_found or secret_found:
+    if incomplete:
+        print("ERROR: public source content check incomplete; tracked paths could not be inspected.")
+    if email_found or secret_found or incomplete:
         print("Values, paths and line numbers are withheld from CI logs; inspect locally.")
         return 1
     print(f"Public source content check OK: {checked} text files; Git commit metadata not scanned.")
