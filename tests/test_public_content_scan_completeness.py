@@ -54,3 +54,40 @@ def test_readable_text_and_binary_still_pass(tmp_path, monkeypatch, capsys):
 
     assert scanner.main() == 0
     assert "check OK" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_symlinked_parent_is_rejected_without_reading_target(tmp_path, monkeypatch, capsys, outside):
+    root = tmp_path / "repo"
+    root.mkdir()
+    target = (tmp_path if outside else root) / "other-directory"
+    target.mkdir()
+    (target / "tracked.txt").write_text("ordinary content", encoding="utf-8")
+    (root / "nested").symlink_to(target, target_is_directory=True)
+    monkeypatch.setattr(scanner, "ROOT", root)
+    monkeypatch.setattr(scanner.subprocess, "check_output",
+                        lambda *args, **kwargs: b"nested/tracked.txt\0")
+    reads = []
+    original_read = Path.read_bytes
+
+    def record_read(self):
+        reads.append(self)
+        return original_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", record_read)
+    assert scanner.main() == 1
+    assert not reads
+    captured = capsys.readouterr()
+    assert "incomplete" in captured.out.lower()
+    assert "other-directory" not in captured.out + captured.err
+    assert "check OK" not in captured.out
+
+
+def test_tracked_leaf_symlink_still_scans_only_link_text(tmp_path, monkeypatch, capsys):
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested" / "link").symlink_to("missing-target")
+    monkeypatch.setattr(scanner, "ROOT", tmp_path)
+    monkeypatch.setattr(scanner.subprocess, "check_output",
+                        lambda *args, **kwargs: b"nested/link\0")
+    assert scanner.main() == 0
+    assert "check OK" in capsys.readouterr().out

@@ -74,6 +74,11 @@ def main() -> int:
             secret_found = True
         path = ROOT / relative
         try:
+            # A tracked directory cannot be a symlink in the Git tree. Refuse
+            # substituted parent directories instead of scanning unrelated files.
+            if any((ROOT / parent).is_symlink() for parent in reversed(relative.parents)):
+                incomplete = True
+                continue
             if path.is_symlink():
                 # Git records a symlink's target path, not the target file's bytes.
                 # Inspect that recorded text without following external paths.
