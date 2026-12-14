@@ -54,7 +54,7 @@ def suspected_secret_lines(text: str) -> list[int]:
 def main() -> int:
     try:
         tracked = subprocess.check_output(
-            ["git", "ls-files", "-z"], cwd=ROOT, stderr=subprocess.DEVNULL,
+            ["git", "ls-files", "--stage", "-z"], cwd=ROOT, stderr=subprocess.DEVNULL,
         ).split(b"\0")
     except (OSError, subprocess.CalledProcessError):
         print("ERROR: public source content check incomplete; cannot enumerate tracked paths.")
@@ -66,7 +66,18 @@ def main() -> int:
     for entry in tracked:
         if not entry:
             continue
-        relative = Path(entry.decode("utf-8", "surrogateescape"))
+        # The index records the intended entry type. A substituted leaf symlink
+        # must not hide a tracked regular file (or vice versa).
+        metadata, separator, name = entry.partition(b"\t")
+        fields = metadata.split()
+        if not separator or not name or len(fields) != 3 or fields[2] != b"0":
+            incomplete = True
+            continue
+        mode = fields[0]
+        if mode not in (b"100644", b"100755", b"120000"):
+            incomplete = True
+            continue
+        relative = Path(name.decode("utf-8", "surrogateescape"))
         # File names are public Git data too; never echo a matching path.
         if unapproved_email_lines(str(relative)):
             email_found = True
@@ -77,6 +88,9 @@ def main() -> int:
             # A tracked directory cannot be a symlink in the Git tree. Refuse
             # substituted parent directories instead of scanning unrelated files.
             if any((ROOT / parent).is_symlink() for parent in reversed(relative.parents)):
+                incomplete = True
+                continue
+            if path.is_symlink() != (mode == b"120000"):
                 incomplete = True
                 continue
             if path.is_symlink():

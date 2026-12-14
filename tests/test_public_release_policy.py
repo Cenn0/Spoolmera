@@ -52,7 +52,7 @@ def test_public_guard_never_logs_sensitive_values_or_source_paths(tmp_path, monk
     (tmp_path / "tracked.txt").write_text(marker + "\n" + contact + "\n", encoding="utf-8")
     monkeypatch.setattr(scanner, "ROOT", tmp_path)
     monkeypatch.setattr(scanner.subprocess, "check_output",
-                        lambda *args, **kwargs: b"tracked.txt\0")
+                        lambda *args, **kwargs: b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\ttracked.txt\0")
 
     assert scanner.main() == 1
     output = capsys.readouterr().out
@@ -75,7 +75,7 @@ def test_public_guard_never_reads_untracked_symlink_target(tmp_path, monkeypatch
             pytest.skip("Filesystem does not allow creating symlinks")
         monkeypatch.setattr(scanner, "ROOT", tmp_path)
         monkeypatch.setattr(scanner.subprocess, "check_output",
-                            lambda *args, **kwargs: b"tracked-link\0")
+                            lambda *args, **kwargs: b"120000 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\ttracked-link\0")
 
         assert scanner.main() == 0
         output = capsys.readouterr().out
@@ -95,7 +95,7 @@ def test_public_guard_scans_link_text_without_leaking_it(tmp_path, monkeypatch, 
         pytest.skip("Filesystem does not allow creating symlinks")
     monkeypatch.setattr(scanner, "ROOT", tmp_path)
     monkeypatch.setattr(scanner.subprocess, "check_output",
-                        lambda *args, **kwargs: b"tracked-link\0")
+                        lambda *args, **kwargs: b"120000 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\ttracked-link\0")
 
     assert scanner.main() == 1
     output = capsys.readouterr().out
@@ -145,7 +145,7 @@ def test_public_guard_scans_tracked_file_names(tmp_path, monkeypatch, capsys):
         (tmp_path / name).write_text("ordinary content", encoding="utf-8")
     monkeypatch.setattr(scanner, "ROOT", tmp_path)
     monkeypatch.setattr(scanner.subprocess, "check_output",
-                        lambda *args, **kwargs: b"\0".join(name.encode() for name in names) + b"\0")
+                        lambda *args, **kwargs: b"\0".join(b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\t" + name.encode() for name in names) + b"\0")
 
     assert scanner.main() == 1
     output = capsys.readouterr().out
@@ -160,7 +160,7 @@ def test_public_guard_finds_ascii_credential_in_invalid_utf8(tmp_path, monkeypat
     (tmp_path / "mixed.dat").write_bytes(b"\xff\n" + marker.encode("ascii") + b"\n")
     monkeypatch.setattr(scanner, "ROOT", tmp_path)
     monkeypatch.setattr(scanner.subprocess, "check_output",
-                        lambda *args, **kwargs: b"mixed.dat\0")
+                        lambda *args, **kwargs: b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tmixed.dat\0")
 
     assert scanner.main() == 1
     output = capsys.readouterr().out
@@ -174,7 +174,7 @@ def test_public_guard_allows_binary_without_credential(tmp_path, monkeypatch, ca
     (tmp_path / "asset.dat").write_bytes(b"\xff\x00\x01ordinary asset")
     monkeypatch.setattr(scanner, "ROOT", tmp_path)
     monkeypatch.setattr(scanner.subprocess, "check_output",
-                        lambda *args, **kwargs: b"asset.dat\0")
+                        lambda *args, **kwargs: b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tasset.dat\0")
 
     assert scanner.main() == 0
     assert "asset.dat" not in capsys.readouterr().out

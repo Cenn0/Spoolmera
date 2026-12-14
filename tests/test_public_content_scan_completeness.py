@@ -21,7 +21,7 @@ def test_unscannable_tracked_path_fails_closed(tmp_path, monkeypatch, capsys, ki
         monkeypatch.setattr(Path, "read_bytes", fail_read)
     monkeypatch.setattr(scanner, "ROOT", tmp_path)
     monkeypatch.setattr(scanner.subprocess, "check_output",
-                        lambda *args, **kwargs: b"synthetic-private-path\0")
+                        lambda *args, **kwargs: b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tsynthetic-private-path\0")
 
     assert scanner.main() == 1
     captured = capsys.readouterr()
@@ -50,7 +50,7 @@ def test_readable_text_and_binary_still_pass(tmp_path, monkeypatch, capsys):
     (tmp_path / "binary.dat").write_bytes(b"\xff\x00ordinary content")
     monkeypatch.setattr(scanner, "ROOT", tmp_path)
     monkeypatch.setattr(scanner.subprocess, "check_output",
-                        lambda *args, **kwargs: b"text.txt\0binary.dat\0")
+                        lambda *args, **kwargs: b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\ttext.txt\0" + b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tbinary.dat\0")
 
     assert scanner.main() == 0
     assert "check OK" in capsys.readouterr().out
@@ -66,7 +66,7 @@ def test_symlinked_parent_is_rejected_without_reading_target(tmp_path, monkeypat
     (root / "nested").symlink_to(target, target_is_directory=True)
     monkeypatch.setattr(scanner, "ROOT", root)
     monkeypatch.setattr(scanner.subprocess, "check_output",
-                        lambda *args, **kwargs: b"nested/tracked.txt\0")
+                        lambda *args, **kwargs: b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tnested/tracked.txt\0")
     reads = []
     original_read = Path.read_bytes
 
@@ -88,6 +88,50 @@ def test_tracked_leaf_symlink_still_scans_only_link_text(tmp_path, monkeypatch, 
     (tmp_path / "nested" / "link").symlink_to("missing-target")
     monkeypatch.setattr(scanner, "ROOT", tmp_path)
     monkeypatch.setattr(scanner.subprocess, "check_output",
-                        lambda *args, **kwargs: b"nested/link\0")
+                        lambda *args, **kwargs: b"120000 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tnested/link\0")
     assert scanner.main() == 0
     assert "check OK" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("tracked_mode,actual_link", [("100644", True), ("120000", False)])
+def test_substituted_leaf_entry_type_fails_closed(tmp_path, monkeypatch, capsys, tracked_mode, actual_link):
+    path = tmp_path / "tracked-entry"
+    if actual_link:
+        path.symlink_to("missing-target")
+    else:
+        path.write_text("ordinary content", encoding="utf-8")
+    monkeypatch.setattr(scanner, "ROOT", tmp_path)
+    entry = (tracked_mode + " " + "a" * 40 + " 0\ttracked-entry\0").encode()
+    monkeypatch.setattr(scanner.subprocess, "check_output", lambda *args, **kwargs: entry)
+    assert scanner.main() == 1
+    assert "incomplete" in capsys.readouterr().out.lower()
+
+
+def test_unmerged_index_entry_fails_closed(tmp_path, monkeypatch, capsys):
+    (tmp_path / "tracked.txt").write_text("ordinary content", encoding="utf-8")
+    monkeypatch.setattr(scanner, "ROOT", tmp_path)
+    entry = ("100644 " + "a" * 40 + " 2\ttracked.txt\0").encode()
+    monkeypatch.setattr(scanner.subprocess, "check_output", lambda *args, **kwargs: entry)
+    assert scanner.main() == 1
+    assert "incomplete" in capsys.readouterr().out.lower()
+
+
+@pytest.mark.parametrize("original_link", [False, True])
+def test_real_git_index_detects_leaf_substitution(tmp_path, monkeypatch, capsys, original_link):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    path = tmp_path / "tracked-entry"
+    if original_link:
+        path.symlink_to("missing-target")
+    else:
+        path.write_text("ordinary content", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "core.symlinks=true", "add", "--", path.name], check=True)
+    monkeypatch.setattr(scanner, "ROOT", tmp_path)
+    assert scanner.main() == 0
+    capsys.readouterr()
+    path.unlink()
+    if original_link:
+        path.write_text("ordinary content", encoding="utf-8")
+    else:
+        path.symlink_to("missing-target")
+    assert scanner.main() == 1
+    assert "incomplete" in capsys.readouterr().out.lower()
