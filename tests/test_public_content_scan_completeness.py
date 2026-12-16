@@ -1,4 +1,5 @@
 """A partial public-source scan must never report success or leak diagnostics."""
+import codecs
 from pathlib import Path
 import subprocess
 
@@ -135,3 +136,27 @@ def test_real_git_index_detects_leaf_substitution(tmp_path, monkeypatch, capsys,
         path.symlink_to("missing-target")
     assert scanner.main() == 1
     assert "incomplete" in capsys.readouterr().out.lower()
+
+
+@pytest.mark.parametrize("bom, encoding", [
+    (b"", "utf-8"),
+    (codecs.BOM_UTF16_LE, "utf-16-le"),
+    (codecs.BOM_UTF16_BE, "utf-16-be"),
+    (codecs.BOM_UTF32_LE, "utf-32-le"),
+    (codecs.BOM_UTF32_BE, "utf-32-be"),
+])
+def test_encrypted_pem_and_bom_text_are_scanned(tmp_path, monkeypatch, capsys, bom, encoding):
+    path = tmp_path / "tracked.txt"
+    monkeypatch.setattr(scanner, "ROOT", tmp_path)
+    monkeypatch.setattr(scanner.subprocess, "check_output",
+                        lambda *args, **kwargs: b"100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\ttracked.txt\0")
+    # Assemble a synthetic marker at runtime, never commit actual key material.
+    marker = "-----BEGIN " + "ENCRYPTED " + "PRIVATE KEY-----"
+    path.write_bytes(bom + marker.encode(encoding))
+    assert scanner.main() == 1
+    captured = capsys.readouterr()
+    assert "credential" in captured.out
+    assert marker not in captured.out + captured.err
+    path.write_bytes(bom + "ordinary public documentation".encode(encoding))
+    assert scanner.main() == 0
+    assert "check OK" in capsys.readouterr().out

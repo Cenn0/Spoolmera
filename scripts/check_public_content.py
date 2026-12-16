@@ -7,6 +7,7 @@ unsupported tracked worktree entry fails the check rather than being skipped.
 """
 from __future__ import annotations
 
+import codecs
 from pathlib import Path
 import re
 import subprocess
@@ -25,7 +26,7 @@ SECRET_PATTERNS = (
     re.compile(r"\bgh(?:p|o|u|s|r)_[A-Za-z0-9_]{36,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{40,}\b"),
     re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
-    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----"),
 )
 
 
@@ -99,8 +100,15 @@ def main() -> int:
                 text = str(path.readlink())
             elif path.is_file():
                 raw = path.read_bytes()
+                # Decode BOM-marked Unicode text before applying the binary fallback.
+                # UTF-32 LE shares its first two BOM bytes with UTF-16 LE.
+                encoding = "utf-8"
+                if raw.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+                    encoding = "utf-32"
+                elif raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+                    encoding = "utf-16"
                 try:
-                    text = raw.decode("utf-8")
+                    text = raw.decode(encoding)
                 except UnicodeDecodeError:
                     # Invalid UTF-8 must not hide an ASCII credential marker.
                     # Avoid email heuristics on arbitrary binary asset contents.
